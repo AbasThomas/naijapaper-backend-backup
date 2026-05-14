@@ -1,0 +1,710 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum ExamType {
+  WAEC
+  JAMB
+  NECO
+  POST_UTME
+  ICAN
+  CFA
+  CIPM
+  NIM
+  CUSTOM
+}
+
+enum SubscriptionPlan {
+  FREE
+  MONTHLY
+  THREE_MONTH
+  ANNUAL
+  FAMILY
+  INSTITUTION
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  TRIAL
+}
+
+enum QuestionType {
+  MCQ
+  THEORY
+}
+
+enum QuestionDifficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum Language {
+  ENGLISH
+  PIDGIN
+  BOTH
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum MessageType {
+  TEXT
+  QUESTION_CARD
+  AI_FACT_CHECK
+}
+
+enum SyncAction {
+  ANSWER
+  PROGRESS
+  FLASHCARD_REVIEW
+  DRILL_COMPLETE
+}
+
+enum TrackerEventType {
+  EXAM
+  SCHOLARSHIP
+}
+
+enum NotificationType {
+  STREAK_ALERT
+  EXAM_REMINDER
+  LEADERBOARD_CHANGE
+  COMMUNITY_REPLY
+  SUBSCRIPTION
+  CHALLENGE
+  REFERRAL
+  SYSTEM
+}
+
+enum UserRole {
+  STUDENT
+  PARENT
+  INSTITUTION_ADMIN
+  SUPER_ADMIN
+}
+
+enum ExamSessionStatus {
+  IN_PROGRESS
+  SUBMITTED
+  ABANDONED
+}
+
+// ─── Core Tables ──────────────────────────────────────────────────────────────
+
+model User {
+  id                  String             @id @default(uuid())
+  phone               String?            @unique
+  email               String?            @unique
+  name                String?
+  school              String?
+  state               String?
+  examTarget          ExamType?
+  examDate            DateTime?
+  languagePref        Language           @default(ENGLISH)
+  role                UserRole           @default(STUDENT)
+  avatarUrl           String?
+  subscriptionStatus  SubscriptionStatus @default(TRIAL)
+  xpTotal             Int                @default(0)
+  streakCurrent       Int                @default(0)
+  streakLongest       Int                @default(0)
+  lastActiveAt        DateTime?
+  fcmToken            String?
+  referralCode        String?            @unique
+  referredBy          String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  // Relations
+  subjects            UserSubject[]
+  progress            UserProgress[]
+  examSessions        ExamSession[]
+  flashcardDecks      FlashcardDeck[]
+  studyPlan           StudyPlan?
+  aiChats             AiChat[]
+  notifications       Notification[]
+  achievements        UserAchievement[]
+  groupMemberships    GroupMember[]
+  groupMessages       GroupMessage[]
+  forumQuestions      ForumQuestion[]
+  forumAnswers        ForumAnswer[]
+  subscription        Subscription?
+  parentLinks         ParentLink[]       @relation("StudentParentLinks")
+  syncQueue           SyncQueue[]
+  userReminders       UserReminder[]
+  bookmarks           Bookmark[]
+  challengeEntries    ChallengeEntry[]
+  sentReferrals       Referral[]         @relation("ReferralSender")
+  receivedReferral    Referral?          @relation("ReferralReceiver")
+
+  @@map("users")
+}
+
+model Subject {
+  id              String      @id @default(uuid())
+  name            String      @unique
+  examTypes       ExamType[]
+  questionCount   Int         @default(0)
+  downloadSizeMb  Float       @default(0)
+  versionHash     String?
+  isActive        Boolean     @default(true)
+  createdAt       DateTime    @default(now())
+
+  topics          Topic[]
+  questions       Question[]
+  userSubjects    UserSubject[]
+  flashcardDecks  FlashcardDeck[]
+  aiChats         AiChat[]
+  groups          Group[]
+
+  @@map("subjects")
+}
+
+model Topic {
+  id               String    @id @default(uuid())
+  subjectId        String
+  name             String
+  syllabusPosition Int       @default(0)
+  createdAt        DateTime  @default(now())
+
+  subject          Subject         @relation(fields: [subjectId], references: [id])
+  questions        Question[]
+  userProgress     UserProgress[]
+
+  @@unique([subjectId, name])
+  @@map("topics")
+}
+
+model Question {
+  id                  String             @id @default(uuid())
+  subjectId           String
+  topicId             String?
+  year                Int?
+  difficulty          QuestionDifficulty @default(MEDIUM)
+  type                QuestionType       @default(MCQ)
+  questionText        String
+  optionA             String?
+  optionB             String?
+  optionC             String?
+  optionD             String?
+  correctAnswer       String
+  explanationEn       String?
+  explanationPidgin   String?
+  imageUrl            String?
+  isActive            Boolean            @default(true)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  subject             Subject              @relation(fields: [subjectId], references: [id])
+  topic               Topic?               @relation(fields: [topicId], references: [id])
+  examAnswers         ExamAnswer[]
+  flashcardCards      FlashcardCard[]
+  aiExplanationCache  AiExplanationCache[]
+  bookmarks           Bookmark[]
+
+  @@map("questions")
+}
+
+// ─── User Subjects ────────────────────────────────────────────────────────────
+
+model UserSubject {
+  id        String   @id @default(uuid())
+  userId    String
+  subjectId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id])
+
+  @@unique([userId, subjectId])
+  @@map("user_subjects")
+}
+
+// ─── Exam Sessions ────────────────────────────────────────────────────────────
+
+model ExamSession {
+  id             String            @id @default(uuid())
+  userId         String
+  examType       ExamType
+  examConfigJson Json
+  questionsJson  Json
+  startedAt      DateTime          @default(now())
+  submittedAt    DateTime?
+  score          Float?
+  percentile     Float?
+  totalQuestions Int               @default(0)
+  correctCount   Int               @default(0)
+  timeTakenS     Int?
+  status         ExamSessionStatus @default(IN_PROGRESS)
+  aiProctorOn    Boolean           @default(false)
+  createdAt      DateTime          @default(now())
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examAnswers ExamAnswer[]
+
+  @@map("exam_sessions")
+}
+
+model ExamAnswer {
+  id             String   @id @default(uuid())
+  sessionId      String
+  questionId     String
+  selectedAnswer String?
+  isCorrect      Boolean  @default(false)
+  timeTakenS     Int?
+  createdAt      DateTime @default(now())
+
+  session  ExamSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id])
+
+  @@map("exam_answers")
+}
+
+// ─── Progress & Heatmap ───────────────────────────────────────────────────────
+
+model UserProgress {
+  id              String   @id @default(uuid())
+  userId          String
+  topicId         String
+  accuracyPct     Float    @default(0)
+  attemptsCount   Int      @default(0)
+  correctCount    Int      @default(0)
+  lastAttemptedAt DateTime?
+  updatedAt       DateTime @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic Topic @relation(fields: [topicId], references: [id])
+
+  @@unique([userId, topicId])
+  @@map("user_progress")
+}
+
+// ─── Flashcards ───────────────────────────────────────────────────────────────
+
+model FlashcardDeck {
+  id            String   @id @default(uuid())
+  userId        String
+  subjectId     String?
+  name          String
+  isAiGenerated Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subject Subject?        @relation(fields: [subjectId], references: [id])
+  cards   FlashcardCard[]
+
+  @@map("flashcard_decks")
+}
+
+model FlashcardCard {
+  id          String    @id @default(uuid())
+  deckId      String
+  questionId  String?
+  frontText   String
+  backText    String
+  intervalDays Int      @default(1)
+  easeFactor  Float     @default(2.5)
+  dueDate     DateTime  @default(now())
+  repetitions Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  deck     FlashcardDeck @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  question Question?     @relation(fields: [questionId], references: [id])
+
+  @@map("flashcard_cards")
+}
+
+// ─── Study Plans ─────────────────────────────────────────────────────────────
+
+model StudyPlan {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  examDate    DateTime?
+  planJson    Json
+  generatedAt DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks StudyTask[]
+
+  @@map("study_plans")
+}
+
+model StudyTask {
+  id          String   @id @default(uuid())
+  planId      String
+  dayNumber   Int
+  subject     String
+  topics      String[]
+  taskType    String
+  estimatedMinutes Int @default(30)
+  isCompleted Boolean  @default(false)
+  completedAt DateTime?
+
+  plan StudyPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@map("study_tasks")
+}
+
+// ─── AI ──────────────────────────────────────────────────────────────────────
+
+model AiChat {
+  id        String   @id @default(uuid())
+  userId    String
+  subjectId String?
+  title     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subject  Subject?    @relation(fields: [subjectId], references: [id])
+  messages AiMessage[]
+
+  @@map("ai_chats")
+}
+
+model AiMessage {
+  id        String      @id @default(uuid())
+  chatId    String
+  role      MessageRole
+  content   String
+  language  Language    @default(ENGLISH)
+  createdAt DateTime    @default(now())
+
+  chat AiChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@map("ai_messages")
+}
+
+model AiExplanationCache {
+  id          String   @id @default(uuid())
+  questionId  String
+  language    Language
+  explanation String
+  provider    String
+  generatedAt DateTime @default(now())
+
+  question Question @relation(fields: [questionId], references: [id])
+
+  @@unique([questionId, language])
+  @@map("ai_explanation_cache")
+}
+
+// ─── Community ────────────────────────────────────────────────────────────────
+
+model Group {
+  id          String   @id @default(uuid())
+  name        String
+  subjectId   String?
+  examType    ExamType?
+  createdBy   String
+  memberCount Int      @default(0)
+  isPublic    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  subject  Subject?      @relation(fields: [subjectId], references: [id])
+  members  GroupMember[]
+  messages GroupMessage[]
+
+  @@map("groups")
+}
+
+model GroupMember {
+  id       String   @id @default(uuid())
+  groupId  String
+  userId   String
+  joinedAt DateTime @default(now())
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@map("group_members")
+}
+
+model GroupMessage {
+  id        String      @id @default(uuid())
+  groupId   String
+  senderId  String
+  content   String
+  type      MessageType @default(TEXT)
+  createdAt DateTime    @default(now())
+
+  group  Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  sender User  @relation(fields: [senderId], references: [id])
+
+  @@map("group_messages")
+}
+
+model ForumQuestion {
+  id          String   @id @default(uuid())
+  authorId    String
+  subjectId   String?
+  title       String
+  body        String
+  voteCount   Int      @default(0)
+  answerCount Int      @default(0)
+  isAiVerified Boolean @default(false)
+  tags        String[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  author  User          @relation(fields: [authorId], references: [id])
+  answers ForumAnswer[]
+
+  @@map("forum_questions")
+}
+
+model ForumAnswer {
+  id            String   @id @default(uuid())
+  questionId    String
+  authorId      String
+  body          String
+  voteCount     Int      @default(0)
+  isAccepted    Boolean  @default(false)
+  isAiGenerated Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  question ForumQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  author   User          @relation(fields: [authorId], references: [id])
+
+  @@map("forum_answers")
+}
+
+// ─── Subscriptions & Payments ────────────────────────────────────────────────
+
+model Subscription {
+  id                      String             @id @default(uuid())
+  userId                  String             @unique
+  plan                    SubscriptionPlan   @default(FREE)
+  status                  SubscriptionStatus @default(ACTIVE)
+  startedAt               DateTime           @default(now())
+  expiresAt               DateTime?
+  paystackSubscriptionCode String?
+  paystackCustomerCode    String?
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+model PaymentTransaction {
+  id              String   @id @default(uuid())
+  userId          String
+  reference       String   @unique
+  amount          Float
+  currency        String   @default("NGN")
+  status          String
+  paystackData    Json?
+  createdAt       DateTime @default(now())
+
+  @@map("payment_transactions")
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String
+  dataJson  Json?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+// ─── Gamification ────────────────────────────────────────────────────────────
+
+model Achievement {
+  id                  String   @id @default(uuid())
+  key                 String   @unique
+  name                String
+  description         String
+  unlockConditionJson Json
+  badgeImageUrl       String?
+  xpReward            Int      @default(0)
+  createdAt           DateTime @default(now())
+
+  userAchievements UserAchievement[]
+
+  @@map("achievements")
+}
+
+model UserAchievement {
+  id            String   @id @default(uuid())
+  userId        String
+  achievementId String
+  earnedAt      DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id])
+
+  @@unique([userId, achievementId])
+  @@map("user_achievements")
+}
+
+model Challenge {
+  id          String   @id @default(uuid())
+  title       String
+  description String
+  theme       String?
+  targetValue Int
+  xpReward    Int      @default(0)
+  badgeKey    String?
+  startsAt    DateTime
+  endsAt      DateTime
+  createdAt   DateTime @default(now())
+
+  entries ChallengeEntry[]
+
+  @@map("challenges")
+}
+
+model ChallengeEntry {
+  id          String   @id @default(uuid())
+  challengeId String
+  userId      String
+  progress    Int      @default(0)
+  joinedAt    DateTime @default(now())
+
+  challenge Challenge @relation(fields: [challengeId], references: [id])
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([challengeId, userId])
+  @@map("challenge_entries")
+}
+
+// ─── Tracker ─────────────────────────────────────────────────────────────────
+
+model TrackerEvent {
+  id                String           @id @default(uuid())
+  type              TrackerEventType
+  title             String
+  body              String?
+  deadline          DateTime?
+  registrationOpen  DateTime?
+  registrationClose DateTime?
+  examDay           DateTime?
+  resultsDate       DateTime?
+  officialUrl       String?
+  stateSpecific     String?
+  awardAmount       String?
+  eligibility       String[]
+  isActive          Boolean          @default(true)
+  createdAt         DateTime         @default(now())
+
+  userReminders UserReminder[]
+
+  @@map("tracker_events")
+}
+
+model UserReminder {
+  id             String    @id @default(uuid())
+  userId         String
+  trackerEventId String
+  bullJobId      String?
+  remindedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trackerEvent TrackerEvent @relation(fields: [trackerEventId], references: [id])
+
+  @@unique([userId, trackerEventId])
+  @@map("user_reminders")
+}
+
+// ─── Parents ─────────────────────────────────────────────────────────────────
+
+model ParentLink {
+  id         String    @id @default(uuid())
+  pin        String    @unique
+  studentId  String
+  parentName String?
+  parentFcmToken String?
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime?
+  linkedAt   DateTime?
+
+  student User @relation("StudentParentLinks", fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@map("parent_links")
+}
+
+// ─── Sync Queue ───────────────────────────────────────────────────────────────
+
+model SyncQueue {
+  id          String     @id @default(uuid())
+  userId      String
+  action      SyncAction
+  payloadJson Json
+  synced      Boolean    @default(false)
+  syncedAt    DateTime?
+  createdAt   DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sync_queue")
+}
+
+// ─── Bookmarks ────────────────────────────────────────────────────────────────
+
+model Bookmark {
+  id         String   @id @default(uuid())
+  userId     String
+  questionId String
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id])
+
+  @@unique([userId, questionId])
+  @@map("bookmarks")
+}
+
+// ─── Referrals ────────────────────────────────────────────────────────────────
+
+model Referral {
+  id          String   @id @default(uuid())
+  senderId    String
+  receiverId  String   @unique
+  creditGiven Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  sender   User @relation("ReferralSender", fields: [senderId], references: [id])
+  receiver User @relation("ReferralReceiver", fields: [receiverId], references: [id])
+
+  @@map("referrals")
+}
+
+// ─── Daily Drills ─────────────────────────────────────────────────────────────
+
+model DailyDrill {
+  id          String    @id @default(uuid())
+  userId      String
+  date        DateTime  @db.Date
+  questions   Json
+  isCompleted Boolean   @default(false)
+  score       Int?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([userId, date])
+  @@map("daily_drills")
+}
